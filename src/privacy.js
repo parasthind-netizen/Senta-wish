@@ -12,7 +12,7 @@
  */
 const { get, all, run, tx, nowIso } = require('./db');
 const { encrypt, decrypt, mac } = require('./security');
-const { generatePairs, generateGroupedPairs, validatePairs, groupByLocation, locationKey } = require('./draw');
+const { generatePairs, generateGroupedPairs, validatePairs, groupByLocation, locationKey, reassignPair } = require('./draw');
 const settings = require('./settings');
 const { httpError, clean } = require('./util');
 
@@ -242,6 +242,51 @@ function resetDraw(adminId, reason) {
   });
 }
 
+/**
+ * Super-admin tool: after the draw, make `giverId` the Secret Santa of `receiverId`, changing as few
+ * other people as possible (see reassignPair: normally one other person, at most two). The changed
+ * givers' gift boxes are re-wrapped (revealed_at cleared) so they open the new name.
+ * Returns the affected employees (for a generic "re-wrapped" notice) – never anyone's pairs.
+ */
+function reassignAssignment(giverId, receiverId, { allowOtherLocation = false } = {}) {
+  return tx(() => {
+    const d = activeDraw();
+    if (!d) throw httpError(409, 'There is no finalized draw to change.');
+    const rows = all('SELECT * FROM assignments WHERE draw_id = ?', d.id);
+    const pairs = rows.map((a) => [a.giver_id, decodeReceiver(a)]);
+    const ids = pairs.map(([g]) => g);
+    const people = new Map(all(`SELECT id, full_name, email, location FROM employees WHERE id IN (${ids.map(() => '?').join(',')})`, ...ids)
+      .map((p) => [p.id, p]));
+    const giver = people.get(giverId);
+    const receiver = people.get(receiverId);
+    if (!giver) throw httpError(400, 'The selected giver is not part of this draw.');
+    if (!receiver) throw httpError(400, 'The selected recipient is not part of this draw.');
+    if (giverId === receiverId) throw httpError(400, 'Someone cannot be their own Secret Santa.');
+
+    const byLocation = String(d.mode).includes('location');
+    const groupOf = byLocation ? new Map([...people.values()].map((p) => [p.id, locationKey(p.location)])) : null;
+    const sameLocation = !byLocation || groupOf.get(giverId) === groupOf.get(receiverId);
+    if (!sameLocation && !allowOtherLocation) {
+      throw httpError(409, `${giver.full_name} (${giver.location || 'no location'}) and ${receiver.full_name} (${receiver.location || 'no location'}) are in different locations, and this draw matched people only within their location.`);
+    }
+
+    let result;
+    const unopened = new Set(rows.filter((a) => !a.revealed_at).map((a) => a.giver_id));
+    try { result = reassignPair(pairs, giverId, receiverId, { groupOf, prefer: unopened }); } catch (err) { throw httpError(400, err.message); }
+    validatePairs(ids, result.pairs, sameLocation ? groupOf : null); // still one-to-one, nobody gets themselves
+
+    const next = new Map(result.pairs);
+    // receiver_tag is UNIQUE per draw: park the changing rows on temporary tags first
+    for (const g of result.changed) run('UPDATE assignments SET receiver_tag = ? WHERE draw_id = ? AND giver_id = ?', `moving:${g}`, d.id, g);
+    for (const g of result.changed) {
+      const r = next.get(g);
+      run('UPDATE assignments SET receiver_enc = ?, receiver_tag = ?, revealed_at = NULL WHERE draw_id = ? AND giver_id = ?',
+        encrypt({ d: d.id, r }), mac(`${d.id}:${r}`), d.id, g);
+    }
+    return { released: Boolean(d.released), affected: result.changed.map((id) => people.get(id)) };
+  });
+}
+
 function drawParticipants() {
   const d = activeDraw();
   if (!d) return [];
@@ -288,6 +333,6 @@ function overrideWishes(adminId, employeeId) {
 
 module.exports = {
   WISH_SLOTS, activeDraw, drawSummary, getOwnWishes, saveOwnWishes, wishCount, assignmentStatusFor, revealFor,
-  employeeMayViewPhoto, eligibleParticipants, drawPreview, runDraw, releaseDraw, resetDraw, drawParticipants,
+  employeeMayViewPhoto, eligibleParticipants, drawPreview, runDraw, releaseDraw, resetDraw, reassignAssignment, drawParticipants,
   activeOverride, anyActiveOverride, overrideAssignments, overrideWishes,
 };

@@ -107,4 +107,38 @@ function validatePairs(ids, pairs, groupOf = null) {
   return true;
 }
 
-module.exports = { secureShuffle, generatePairs, generateGroupedPairs, validatePairs, locationKey, groupByLocation };
+/**
+ * Change one assignment after the draw: `giver` should now give to `receiver`, touching as few
+ * other people as possible.
+ *  - Usually 2 givers change: the giver, and X (who had `receiver`) – X takes the giver's old recipient.
+ *  - If that would make X their own Santa (giver → X → receiver), a third person Z (picked at random,
+ *    from X's location when groupOf is given, preferring ids in `prefer`) steps in: Z → X and X → Z's old recipient.
+ * @param {Array<[number, number]>} pairs current [giver, receiver] pairs
+ * @returns {{ pairs: Array<[number, number]>, changed: number[] }} new pairs + the givers whose recipient changed
+ */
+function reassignPair(pairs, giver, receiver, { groupOf = null, prefer = null } = {}) {
+  const map = new Map(pairs);
+  if (giver === receiver) throw new Error('Someone cannot be their own Secret Santa.');
+  if (!map.has(giver)) throw new Error('The giver is not part of this draw.');
+  if (!map.has(receiver)) throw new Error('The recipient is not part of this draw.');
+  const oldRecipient = map.get(giver);
+  if (oldRecipient === receiver) return { pairs: [...map], changed: [] };
+  const x = [...map].find(([, r]) => r === receiver)[0]; // the receiver's current Santa
+  const next = new Map(map);
+  next.set(giver, receiver);
+  if (x !== oldRecipient) {
+    next.set(x, oldRecipient);
+    return { pairs: [...next], changed: [giver, x] };
+  }
+  const candidates = [...map.keys()].filter((z) => z !== giver && z !== x && (!groupOf || groupOf.get(z) === groupOf.get(x)));
+  if (!candidates.length) throw new Error('Not enough people in this group to make the change without someone getting themselves.');
+  // prefer someone who hasn't opened their gift box yet – for them nothing visibly changes
+  const preferred = prefer ? candidates.filter((z) => prefer.has(z)) : [];
+  const pool = preferred.length ? preferred : candidates;
+  const z = pool[crypto.randomInt(pool.length)];
+  next.set(x, map.get(z));
+  next.set(z, x);
+  return { pairs: [...next], changed: [giver, x, z] };
+}
+
+module.exports = { secureShuffle, generatePairs, generateGroupedPairs, validatePairs, locationKey, groupByLocation, reassignPair };

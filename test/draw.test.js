@@ -108,3 +108,75 @@ test('validatePairs rejects a cross-location match', () => {
   assert.equal(validatePairs([1, 2, 3, 4], [[1, 2], [2, 1], [3, 4], [4, 3]], groupOf), true);
   assert.throws(() => validatePairs([1, 2, 3, 4], [[1, 3], [3, 2], [2, 4], [4, 1]], groupOf), /outside their location/);
 });
+
+/* ---------- changing one assignment after the draw ---------- */
+const crypto = require('node:crypto');
+const { reassignPair } = require('../src/draw');
+
+/** Givers whose recipient differs between two pair lists. */
+const diff = (before, after) => {
+  const a = new Map(before);
+  return after.filter(([g, r]) => a.get(g) !== r).map(([g]) => g).sort((x, y) => x - y);
+};
+
+test('reassign: giver gets the wanted recipient, the result stays valid, at most 3 people change (500 random requests)', () => {
+  const ids = range(170);
+  for (let run = 0; run < 500; run += 1) {
+    const pairs = generatePairs(ids, { avoidMutual: true });
+    const giver = ids[crypto.randomInt(ids.length)];
+    let receiver = giver;
+    while (receiver === giver) receiver = ids[crypto.randomInt(ids.length)];
+    const { pairs: next, changed } = reassignPair(pairs, giver, receiver);
+    validatePairs(ids, next);
+    assert.equal(new Map(next).get(giver), receiver);
+    assert.deepEqual(diff(pairs, next), [...changed].sort((x, y) => x - y), 'only the reported givers changed');
+    assert.ok(changed.length === 0 || changed.length === 2 || changed.length === 3);
+  }
+});
+
+test('reassign: the normal case swaps recipients between just 2 people', () => {
+  const pairs = [[1, 2], [2, 3], [3, 4], [4, 5], [5, 1]]; // 1→2, 4→5
+  const { pairs: next, changed } = reassignPair(pairs, 1, 5); // 1 should give to 5; 4 had 5
+  assert.deepEqual(new Map(next), new Map([[1, 5], [2, 3], [3, 4], [4, 2], [5, 1]]));
+  assert.deepEqual(changed, [1, 4]);
+});
+
+test('reassign: when a swap would make someone their own Santa, a third person steps in', () => {
+  const pairs = [[1, 2], [2, 3], [3, 1]]; // 1 → 2 → 3: giving 3 to 1 would leave 2 with themselves
+  const { pairs: next, changed } = reassignPair(pairs, 1, 3);
+  validatePairs([1, 2, 3], next);
+  assert.equal(new Map(next).get(1), 3);
+  assert.equal(changed.length, 3);
+});
+
+test('reassign: the third person is preferably someone who has not opened their box yet', () => {
+  const pairs = [[1, 2], [2, 3], [3, 4], [4, 5], [5, 1]]; // 1 → 2 → 3: giving 3 to 1 needs a third person
+  for (let run = 0; run < 50; run += 1) {
+    const { changed } = reassignPair(pairs, 1, 3, { prefer: new Set([5]) });
+    assert.deepEqual(changed, [1, 2, 5]);
+  }
+});
+
+test('reassign: stays inside the location when the draw was location-wise', () => {
+  const people = staff({ Noida: 12, Ahmedabad: 9 });
+  const ids = people.map((p) => p.id);
+  const groupOf = new Map(people.map((p) => [p.id, locationKey(p.location)]));
+  const noida = people.filter((p) => p.location === 'Noida').map((p) => p.id);
+  for (let run = 0; run < 200; run += 1) {
+    const { groups } = groupByLocation(people);
+    const pairs = generateGroupedPairs(groups.map((g) => g.ids), { avoidMutual: true });
+    const [giver, receiver] = secureShuffle(noida).slice(0, 2);
+    const { pairs: next } = reassignPair(pairs, giver, receiver, { groupOf });
+    validatePairs(ids, next, groupOf);
+    assert.equal(new Map(next).get(giver), receiver);
+  }
+});
+
+test('reassign: refuses impossible requests; no change when already paired', () => {
+  const pairs = [[1, 2], [2, 3], [3, 1]];
+  assert.throws(() => reassignPair(pairs, 1, 1), /own Secret Santa/);
+  assert.throws(() => reassignPair(pairs, 9, 1), /giver is not part/);
+  assert.throws(() => reassignPair(pairs, 1, 9), /recipient is not part/);
+  assert.deepEqual(reassignPair(pairs, 1, 2).changed, []);
+  assert.throws(() => reassignPair([[1, 2], [2, 1]], 1, 1), /own Secret Santa/);
+});

@@ -622,6 +622,20 @@ router.post('/draw/release', (req, res) => {
   res.json({ ok: true, participants: participants.length });
 });
 
+// Super admin: after the draw, make one person the Santa of a chosen colleague. Changes as few other
+// people as possible (usually one) and never tells the admin anyone else's pair.
+router.post('/draw/reassign', auth.requireSuperAdmin, limiter('reassign', 20, 60 * 60 * 1000, (r) => r.admin.id), async (req, res) => {
+  const body = req.body || {};
+  const reason = clean(body.reason, 500);
+  if (reason.length < 10) throw httpError(400, 'Please give a clear reason (at least 10 characters) – it is recorded in the audit log.');
+  if (!(await verifyPassword(String(body.password || ''), req.admin.password_hash))) throw httpError(401, 'Password is incorrect.');
+  const result = privacy.reassignAssignment(Number(body.giverId), Number(body.receiverId), { allowOtherLocation: body.allowOtherLocation === true });
+  log(req, 'draw.reassigned', { reason, changed: result.affected.length }); // never the pairs
+  const notified = body.notify !== false && result.released && result.affected.length
+    ? mailer.notifyMany(result.affected, 'assignment_updated') : 0;
+  res.json({ ok: true, changed: result.affected.length, notified });
+});
+
 router.post('/draw/reset', auth.requireSuperAdmin, async (req, res) => {
   if (String(req.body.confirm || '').trim().toUpperCase() !== 'RESET') throw httpError(400, 'Type RESET to confirm.');
   const reason = clean(req.body.reason, 500);

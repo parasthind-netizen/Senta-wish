@@ -225,6 +225,41 @@ test('full Secret Santa journey with privacy checks', async () => {
   }
   assert.equal(new Set(pairs.values()).size, 6, 'everyone receives exactly once');
 
+  // --- super admin makes one person the Santa of a chosen colleague (e.g. "Ronit should gift Jigisha")
+  const idOf = Object.fromEntries(emps.map((e) => [e.employeeCode, e.id]));
+  const newTarget = ['E101', 'E102'].find((c) => c !== pairs.get('E100')); // a Noida colleague E100 isn't gifting yet
+  const reassign = (body) => admin.post('/api/admin/draw/reassign', { reason: 'HR request for a team gift', password: ADMIN.password, ...body });
+  assert.equal((await reassign({ giverId: idOf.E100, receiverId: idOf[newTarget], reason: 'short' })).status, 400, 'reason required');
+  assert.equal((await reassign({ giverId: idOf.E100, receiverId: idOf[newTarget], password: 'wrong-pass1' })).status, 401);
+  assert.equal((await reassign({ giverId: idOf.E100, receiverId: idOf.E100 })).status, 400, 'not their own Santa');
+  const cross = await reassign({ giverId: idOf.E100, receiverId: idOf.E103 });
+  assert.equal(cross.status, 409);
+  assert.match(cross.data.error, /different locations/);
+  const ra = await reassign({ giverId: idOf.E100, receiverId: idOf[newTarget] });
+  assert.equal(ra.status, 200, JSON.stringify(ra.data));
+  assert.equal(ra.data.changed, 3, 'in a group of 3 the whole loop turns around');
+  assert.ok(!/Person [B-F]/.test(JSON.stringify(ra.data)), "the admin is not told anyone else's pair");
+  const nowGives = new Map();
+  for (const p of PEOPLE) {
+    const c = clients[p.employee_code];
+    const st = (await c.get('/api/assignment')).data;
+    const recipientName = st.state === 'ready' ? (await c.post('/api/assignment/reveal')).data.recipient.fullName : st.recipient.fullName;
+    nowGives.set(p.employee_code, PEOPLE.find((x) => x.full_name === recipientName).employee_code);
+    const changed = nowGives.get(p.employee_code) !== pairs.get(p.employee_code);
+    assert.equal(st.state === 'ready', changed, `${p.employee_code}: only changed boxes are re-wrapped`);
+    const notes = (await c.get('/api/notifications')).data.notifications;
+    assert.equal(notes.some((n) => n.type === 'assignment_updated'), changed, `${p.employee_code}: only changed people are told`);
+    assert.ok(!notes.some((n) => n.type === 'assignment_updated' && /Person [A-F]/.test(`${n.title} ${n.body}`)), 'the notice names nobody');
+  }
+  assert.equal(nowGives.get('E100'), newTarget, 'E100 now gives to the chosen colleague');
+  assert.equal(new Set(nowGives.values()).size, 6, 'still everyone receives exactly once');
+  for (const c of ['E103', 'E104', 'E105']) assert.equal(nowGives.get(c), pairs.get(c), 'the other office is untouched');
+  for (const [g, r] of nowGives) assert.notEqual(g, r);
+  for (const [g, r] of nowGives) pairs.set(g, r);
+  assert.equal((await reassign({ giverId: idOf.E100, receiverId: idOf[newTarget] })).data.changed, 0, 'already paired – nothing changes');
+  const reassignLog = (await admin.get('/api/admin/audit')).data.logs.find((l) => l.action === 'draw.reassigned');
+  assert.ok(reassignLog && !/E10\d|Person/.test(reassignLog.details || ''), 'audit log records the change but not the pairs');
+
   // --- admin cannot see assignments without an override
   assert.equal((await admin.get('/api/admin/override/assignments')).status, 403);
   assert.equal((await admin.post('/api/admin/override', { reason: 'Testing the emergency override path', password: 'bad-pass-1' })).status, 401);

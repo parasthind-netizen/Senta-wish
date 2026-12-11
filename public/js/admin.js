@@ -713,9 +713,60 @@
     { key: 'release_on_draw', label: 'Open gift boxes immediately', type: 'bool', help: 'If off, the names are drawn and sealed – you release the boxes later with one click (great for a live reveal moment).' },
   ];
 
+  /* Change one assignment after the draw (super admin) */
+  function reassignPanel() {
+    const people = (A.employees || []).filter((e) => e.inDraw).sort((a, b) => a.fullName.localeCompare(b.fullName));
+    const opts = people.map((e) => `<option value="${e.id}">${esc(e.fullName)}${e.location ? ` – ${esc(e.location)}` : ''}</option>`).join('');
+    return `<div class="panel" id="reassignPanel">
+      <h2>🔀 Change one assignment</h2>
+      <p class="muted" style="font-size:.92rem">Make one person the Secret Santa of a chosen colleague. Their old recipient goes to whoever had that colleague before, so <strong>one other person</strong> also gets a new name (rarely two). Everyone else stays exactly the same, and you never see anyone else’s pair.</p>
+      <div class="form-grid">
+        <div class="field"><label for="raGiver">Who gives the gift</label><select id="raGiver"><option value="">Choose…</option>${opts}</select></div>
+        <div class="field"><label for="raReceiver">Should give to</label><select id="raReceiver"><option value="">Choose…</option>${opts}</select></div>
+      </div>
+      <div class="field"><label for="raReason">Reason (recorded in the audit log – don’t write who gives to whom)</label><textarea id="raReason" rows="2" maxlength="500" placeholder="e.g. Requested by HR – approved by the office manager"></textarea></div>
+      <div class="field"><label for="raPass">Your admin password</label><input id="raPass" type="password" autocomplete="current-password"></div>
+      <label class="check" style="display:flex;gap:8px;align-items:center;margin:4px 0 12px"><input type="checkbox" id="raNotify" checked> Tell the people whose gift box changed (in-app + email, no names) so they open it again</label>
+      <div class="form-actions"><button class="btn btn-danger btn-sm" id="raGo">🔀 Change assignment</button></div></div>`;
+  }
+
+  function bindReassign(view) {
+    const go = $('#raGo', view);
+    if (!go) return;
+    const send = async (allowOtherLocation) => api('/api/admin/draw/reassign', { method: 'POST', body: {
+      giverId: Number($('#raGiver').value), receiverId: Number($('#raReceiver').value), reason: $('#raReason').value,
+      password: $('#raPass').value, notify: $('#raNotify').checked, allowOtherLocation,
+    } });
+    go.addEventListener('click', async () => {
+      const giver = $('#raGiver').selectedOptions[0];
+      const receiver = $('#raReceiver').selectedOptions[0];
+      if (!$('#raGiver').value || !$('#raReceiver').value) { SS.toast('Choose both people first.', 'error'); return; }
+      if ($('#raGiver').value === $('#raReceiver').value) { SS.toast('Someone cannot be their own Secret Santa.', 'error'); return; }
+      const g = giver.textContent.split(' – ')[0];
+      const r = receiver.textContent.split(' – ')[0];
+      if (!(await SS.confirm({ title: `Make ${g} the Secret Santa of ${r}?`,
+        message: `${g} will give to ${r}. One other person (rarely two) also gets a new name. Their gift boxes are re-wrapped so they open them again. Nobody else changes. This is recorded in the audit log.`,
+        confirmText: 'Change it' }))) return;
+      SS.busy(go, true, ' Changing…');
+      try {
+        let res;
+        try { res = await send(false); } catch (err) {
+          if (err.status !== 409 || !/different locations/.test(err.message)) throw err;
+          if (!(await SS.confirm({ title: 'Different locations', message: `${err.message} Change it anyway?`, confirmText: 'Yes, change it' }))) return;
+          res = await send(true);
+        }
+        SS.toast(res.changed
+          ? `Done! ${g} now gives to ${r}. ${res.changed - 1} other ${res.changed - 1 === 1 ? 'person' : 'people'} also got a new name${res.notified ? ' – everyone affected has been told to open their box again' : ''}. 🎄`
+          : `${g} was already giving to ${r} – nothing changed.`, 'success');
+        route();
+      } catch (err) { toastErr(err); } finally { SS.busy(go, false); }
+    });
+  }
+
   VIEWS.draw = async (view) => {
     await ensureSettings(true);
     const d = await api('/api/admin/draw');
+    if (d.draw.status !== 'not_started' && isSuper()) await loadEmployees();
     const st = d.draw.status;
     const p = d.preview;
     const locProblems = p.byLocation ? p.problems : [];
@@ -744,6 +795,7 @@
             <h2>♻️ Reset the draw</h2>
             <p class="muted" style="font-size:.92rem">Only for genuine emergencies (e.g. someone left the company). All assignments are destroyed, every Santa loses their assignment, and the reset is permanently logged. ${isSuper() ? '' : '<strong>Only a super admin can reset.</strong>'}</p>
             ${isSuper() ? '<button class="btn btn-danger btn-sm" id="reset">Reset draw…</button>' : ''}</div>` : ''}
+          ${st !== 'not_started' && isSuper() ? reassignPanel() : ''}
         </div>
         <div>
           ${settingsPanel({ id: 'drawcfg', title: '⚙️ Draw settings', fields: DRAW_FIELDS, intro: st !== 'not_started' ? 'Changes apply to the next draw.' : '' })}
@@ -755,6 +807,7 @@
             <td>${h.reset_at ? `${esc(SS.fmtDate(h.reset_at))} by ${esc(h.reset_by_name || '')}<div class="muted" style="font-size:.8rem">${esc(h.reset_reason || '')}</div>` : '—'}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">No draws yet.</p>'}</div>`;
 
     bindSettingsPanels(view, { drawcfg: DRAW_FIELDS }, () => route());
+    bindReassign(view);
     const run = $('#runDraw');
     if (run) run.addEventListener('click', () => SS.modal({
       title: '🎅 Run the Secret Santa draw',
@@ -1137,7 +1190,7 @@
   ];
   const TEMPLATE_NAMES = {
     registration_confirmation: 'Registration confirmation', wishlist_submitted: 'Wish list submitted', deadline_reminder: 'Deadline reminder',
-    draw_completed: 'Draw completed (boxes sealed)', assignment_available: 'Assignment available', custom_reminder: 'Custom reminder wrapper', otp: 'One-time code (OTP)',
+    draw_completed: 'Draw completed (boxes sealed)', assignment_available: 'Assignment available', custom_reminder: 'Custom reminder wrapper', assignment_updated: 'Gift box re-wrapped (assignment changed)', otp: 'One-time code (OTP)',
   };
   VIEWS.email = async (view) => {
     await ensureSettings(true);

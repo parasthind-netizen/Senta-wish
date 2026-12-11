@@ -37,6 +37,12 @@ const DEFAULT_TEMPLATES = {
       "Log in, unwrap your assignment, and start planning the perfect surprise!\n\n" +
       "Gift budget: {{budget}}\nGift exchange: {{exchange_date}}\n\n{{site_url}}/app",
   },
+  assignment_updated: {
+    subject: '🎁 Your Secret Santa gift box has been re-wrapped',
+    body:
+      "Hi {{first_name}},\n\nThere was a small change to the Secret Santa pairs, so the elves have re-wrapped your gift box. 🎄 " +
+      "Please log in and open it again to see who you are gifting this year.\n\n{{site_url}}/app",
+  },
   custom_reminder: {
     subject: 'A note from the North Pole – {{event_title}}',
     body: "Hi {{first_name}},\n\n{{message}}\n\n{{site_url}}/app",
