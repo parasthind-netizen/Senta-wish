@@ -221,6 +221,71 @@ function runDraw(adminId) {
   });
 }
 
+/* ---- Late match: people left out of the finalized draw because their wish list was incomplete ---- */
+
+/** Registered, activated people who are not in this draw, by how many wishes they have. */
+function leftOutOfDraw(drawId) {
+  const rows = all(`
+    SELECT e.id, e.full_name, e.email, e.location, COALESCE(w.wish_count, 0) AS wish_count
+    FROM registrations r
+    JOIN employees e ON e.id = r.employee_id AND e.active = 1
+    JOIN employee_auth a ON a.employee_id = e.id
+    LEFT JOIN wishlists w ON w.employee_id = e.id
+    WHERE e.id NOT IN (SELECT giver_id FROM assignments WHERE draw_id = ?)
+    ORDER BY e.full_name COLLATE NOCASE`, drawId);
+  return {
+    people: rows.filter((r) => r.wish_count >= 1 && r.wish_count < WISH_SLOTS),
+    noWishes: rows.filter((r) => r.wish_count < 1).length,
+    complete: rows.filter((r) => r.wish_count >= WISH_SLOTS).length,
+  };
+}
+
+/** What the admin sees before a late match: who is in it and whether it can run. Null before the draw. */
+function lateDrawPreview() {
+  const d = activeDraw();
+  if (!d) return null;
+  const { people, noWishes, complete } = leftOutOfDraw(d.id);
+  const byLocation = Boolean(settings.getSetting('draw_by_location'));
+  const { groups, problems } = byLocation ? groupByLocation(people) : { groups: [], problems: [] };
+  return {
+    people: people.map((p) => ({ name: p.full_name, location: p.location, wishCount: p.wish_count })),
+    noWishes, complete, byLocation, problems,
+    locations: groups.map((g) => ({ name: g.name, count: g.ids.length })),
+  };
+}
+
+/**
+ * Match the left-out people who have at least 1 but not all wishes – only with each other – and add
+ * them to the finalized draw. Existing assignments are never changed: this only inserts rows.
+ */
+function runLateDraw() {
+  const s = settings.loadAll();
+  return tx(() => {
+    const d = activeDraw();
+    if (!d) throw httpError(409, 'Run the main draw first.');
+    const { people } = leftOutOfDraw(d.id);
+    if (people.length < 2) throw httpError(400, `At least 2 left-out people with 1 or 2 wishes are needed (currently ${people.length}).`);
+    const ids = people.map((p) => p.id);
+    const opts = { mode: s.draw_mode, avoidMutual: s.avoid_mutual_pairs };
+    let pairs;
+    if (s.draw_by_location) {
+      const { groups, problems } = groupByLocation(people);
+      if (problems.length) throw httpError(400, `Can't match them location-wise yet: ${problems.join(' ')}`);
+      pairs = generateGroupedPairs(groups.map((g) => g.ids), opts);
+      validatePairs(ids, pairs, new Map(people.map((p) => [p.id, locationKey(p.location)])));
+    } else {
+      pairs = generatePairs(ids, opts);
+      validatePairs(ids, pairs);
+    }
+    for (const [giver, receiver] of pairs) {
+      run('INSERT INTO assignments (draw_id, giver_id, receiver_enc, receiver_tag) VALUES (?, ?, ?, ?)',
+        d.id, giver, encrypt({ d: d.id, r: receiver }), mac(`${d.id}:${receiver}`));
+    }
+    run('UPDATE draws SET participant_count = participant_count + ? WHERE id = ?', people.length, d.id);
+    return { drawId: d.id, participants: people, released: Boolean(d.released) };
+  });
+}
+
 function releaseDraw() {
   return tx(() => {
     const d = activeDraw();
@@ -272,8 +337,17 @@ function reassignAssignment(giverId, receiverId, { allowOtherLocation = false } 
 
     let result;
     const unopened = new Set(rows.filter((a) => !a.revealed_at).map((a) => a.giver_id));
-    try { result = reassignPair(pairs, giverId, receiverId, { groupOf, prefer: unopened }); } catch (err) { throw httpError(400, err.message); }
-    validatePairs(ids, result.pairs, sameLocation ? groupOf : null); // still one-to-one, nobody gets themselves
+    // A third person, if one is needed, comes from the same location and – so that a late match of people with
+    // incomplete wish lists stays among themselves – has the same kind of wish list, whenever that is possible.
+    const complete = new Set(all('SELECT employee_id FROM wishlists WHERE wish_count >= ?', WISH_SLOTS).map((w) => w.employee_id));
+    const similar = new Map(ids.map((id) => [id, `${groupOf ? groupOf.get(id) : ''}|${complete.has(id)}`]));
+    const attempt = (groups) => reassignPair(pairs, giverId, receiverId, { groupOf: groups, prefer: unopened });
+    try {
+      try { result = attempt(similar); } catch { result = attempt(groupOf); }
+    } catch (err) { throw httpError(400, err.message); }
+    // Still one-to-one, nobody gets themselves. Locations are not re-checked for the whole draw: an earlier
+    // approved change may have left a pair across two offices, and that must not block later changes.
+    validatePairs(ids, result.pairs);
 
     const next = new Map(result.pairs);
     // receiver_tag is UNIQUE per draw: park the changing rows on temporary tags first
@@ -333,6 +407,6 @@ function overrideWishes(adminId, employeeId) {
 
 module.exports = {
   WISH_SLOTS, activeDraw, drawSummary, getOwnWishes, saveOwnWishes, wishCount, assignmentStatusFor, revealFor,
-  employeeMayViewPhoto, eligibleParticipants, drawPreview, runDraw, releaseDraw, resetDraw, reassignAssignment, drawParticipants,
+  employeeMayViewPhoto, eligibleParticipants, drawPreview, runDraw, lateDrawPreview, runLateDraw, releaseDraw, resetDraw, reassignAssignment, drawParticipants,
   activeOverride, anyActiveOverride, overrideAssignments, overrideWishes,
 };

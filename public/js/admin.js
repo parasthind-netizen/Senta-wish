@@ -763,6 +763,47 @@
     });
   }
 
+  /* Match people who were left out of the finalized draw (1–2 wishes), only with each other */
+  function latePanel(late, released) {
+    if (!late || (!late.people.length && !late.noWishes && !late.complete)) return '';
+    const n = late.people.length;
+    const blocked = n < 2 || late.problems.length > 0;
+    const pairOnly = late.byLocation ? late.locations.some((l) => l.count === 2) : n === 2;
+    const others = [
+      late.noWishes ? `${late.noWishes} registered ${late.noWishes === 1 ? 'person has' : 'people have'} no wishes` : '',
+      late.complete ? `${late.complete} with all wishes ${late.complete === 1 ? 'is' : 'are'} also not in the draw` : '',
+    ].filter(Boolean).join(' · ');
+    return `<div class="panel" id="latePanel">
+      <h2>🧩 Match the remaining people <span class="tag ${n ? 'warn' : 'dim'}">${n}</span></h2>
+      <p class="muted" style="font-size:.92rem">Registered people left out of the draw who have <strong>at least 1 wish but not all 3</strong>. They are matched <strong>only with each other</strong>. The existing pairs do not change, and only the newly matched people are notified.</p>
+      ${late.byLocation && late.locations.length ? `<div class="loc-groups" style="justify-content:flex-start">${late.locations.map((l) => `<span class="tag ${l.count < 2 ? 'bad' : 'ok'}">${esc(l.name)} · ${l.count}</span>`).join('')}</div>` : ''}
+      ${n ? `<div style="max-height:220px;overflow:auto;margin-bottom:14px">${late.people.map((x) => `<div class="activity"><span>${esc(x.name)}${x.location ? ` <span class="muted">– ${esc(x.location)}</span>` : ''}</span><span class="when">${x.wishCount}/${A.slots} wishes</span></div>`).join('')}</div>` : ''}
+      ${late.problems.length ? `<div class="alert warn"><div>${late.problems.map((x) => `⚠️ ${esc(x)}`).join('<br>')}<br>Or switch off “Match within the same location” in Draw settings and save – then they are matched across offices.</div></div>` : ''}
+      ${pairOnly && !late.problems.length ? '<p class="muted" style="font-size:.85rem">ℹ️ Where only 2 people remain, they will give to each other.</p>' : ''}
+      ${others ? `<p class="muted" style="font-size:.85rem">Not included here: ${esc(others)}.</p>` : ''}
+      <div class="form-actions"><button class="btn btn-primary btn-sm" id="runLate" data-n="${n}" data-released="${released ? 1 : ''}" ${blocked ? 'disabled' : ''}>🧩 Match these ${n} people</button></div></div>`;
+  }
+
+  function bindLate(view) {
+    const btn = $('#runLate', view);
+    if (!btn) return;
+    btn.addEventListener('click', () => SS.modal({
+      title: '🧩 Match the remaining people',
+      html: `<p>This randomly matches <strong>${esc(btn.dataset.n)}</strong> people <strong>only with each other</strong>. Everyone already in the draw keeps exactly the same recipient.</p>
+        <p class="muted">${btn.dataset.released ? 'Their gift boxes open immediately, and each of them gets an email and an in-app notice to unwrap it.' : 'Their gift boxes stay sealed until you release the draw.'} The email never contains the recipient’s name.</p>
+        <div class="field"><label>Type <strong>MATCH</strong> to confirm</label><input id="confirmLate" autocomplete="off"></div>
+        <div class="modal-actions"><button class="btn btn-ghost btn-sm" data-close>Cancel</button><button class="btn btn-primary btn-sm" id="goLate">Match them ✨</button></div>`,
+      onOpen: (m, close) => $('#goLate', m).addEventListener('click', async (e) => {
+        SS.busy(e.target, true, ' Matching…');
+        try {
+          const r = await api('/api/admin/draw/late', { method: 'POST', body: { confirm: $('#confirmLate', m).value } });
+          close(); SS.confetti(); SS.toast(`${r.participants} more Santas matched – they are being notified now. 🎄`, 'success');
+          route();
+        } catch (err) { toastErr(err); SS.busy(e.target, false); }
+      }),
+    }));
+  }
+
   VIEWS.draw = async (view) => {
     await ensureSettings(true);
     const d = await api('/api/admin/draw');
@@ -791,6 +832,7 @@
       <div class="grid grid-2">
         <div>
           <div class="panel draw-hero">${hero}</div>
+          ${latePanel(d.late, st === 'released')}
           ${st !== 'not_started' ? `<div class="panel">
             <h2>♻️ Reset the draw</h2>
             <p class="muted" style="font-size:.92rem">Only for genuine emergencies (e.g. someone left the company). All assignments are destroyed, every Santa loses their assignment, and the reset is permanently logged. ${isSuper() ? '' : '<strong>Only a super admin can reset.</strong>'}</p>
@@ -798,7 +840,7 @@
           ${st !== 'not_started' && isSuper() ? reassignPanel() : ''}
         </div>
         <div>
-          ${settingsPanel({ id: 'drawcfg', title: '⚙️ Draw settings', fields: DRAW_FIELDS, intro: st !== 'not_started' ? 'Changes apply to the next draw.' : '' })}
+          ${settingsPanel({ id: 'drawcfg', title: '⚙️ Draw settings', fields: DRAW_FIELDS, intro: st !== 'not_started' ? 'Changes apply to the next draw and to “Match the remaining people”. Existing pairs never change.' : '' })}
         </div>
       </div>
       <div class="panel" style="margin-top:18px"><h2>🗂️ Draw history</h2>
@@ -808,6 +850,7 @@
 
     bindSettingsPanels(view, { drawcfg: DRAW_FIELDS }, () => route());
     bindReassign(view);
+    bindLate(view);
     const run = $('#runDraw');
     if (run) run.addEventListener('click', () => SS.modal({
       title: '🎅 Run the Secret Santa draw',

@@ -75,7 +75,9 @@ test('full Secret Santa journey with privacy checks', async () => {
   assert.equal(login.status, 200);
   admin.csrf = login.data.csrf;
   assert.equal((await admin.put('/api/admin/settings', { require_email_otp_signup: false }, { csrf: false })).status, 403, 'CSRF must be enforced');
-  assert.equal((await admin.put('/api/admin/settings', { require_email_otp_signup: false, allowed_email_domains: 'example.com', release_on_draw: false })).status, 200);
+  // The default deadline is a fixed date and registration closes itself once it has passed – keep it in the future here
+  const deadline = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 16);
+  assert.equal((await admin.put('/api/admin/settings', { require_email_otp_signup: false, allowed_email_domains: 'example.com', release_on_draw: false, registration_deadline: deadline, registration_open: true })).status, 200);
 
   // --- import
   const imp = await admin.post('/api/admin/employees/import', { rows: [...PEOPLE, { employee_code: 'BAD', full_name: 'Outsider', email: 'x@gmail.com' }] });
@@ -259,6 +261,15 @@ test('full Secret Santa journey with privacy checks', async () => {
   assert.equal((await reassign({ giverId: idOf.E100, receiverId: idOf[newTarget] })).data.changed, 0, 'already paired – nothing changes');
   const reassignLog = (await admin.get('/api/admin/audit')).data.logs.find((l) => l.action === 'draw.reassigned');
   assert.ok(reassignLog && !/E10\d|Person/.test(reassignLog.details || ''), 'audit log records the change but not the pairs');
+
+  // --- late match endpoint: admins only, needs a typed confirmation, and does nothing when nobody is left out
+  assert.equal((await anon.post('/api/admin/draw/late', { confirm: 'MATCH' })).status, 401);
+  assert.equal((await c0.post('/api/admin/draw/late', { confirm: 'MATCH' })).status, 401, 'employees cannot run it');
+  assert.equal((await admin.post('/api/admin/draw/late')).status, 400, 'needs MATCH');
+  const noLate = await admin.post('/api/admin/draw/late', { confirm: 'MATCH' });
+  assert.equal(noLate.status, 400);
+  assert.match(noLate.data.error, /left-out people/);
+  assert.deepEqual((await admin.get('/api/admin/draw')).data.late.people, []);
 
   // --- admin cannot see assignments without an override
   assert.equal((await admin.get('/api/admin/override/assignments')).status, 403);

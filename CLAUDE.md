@@ -53,7 +53,8 @@ public/                 index (landing), rules, login, app (employee dashboard),
 public/js/common.js     Shared SS.* helpers: api(), esc(), theme, snow, lights, confetti, countdown, modal, toast
 scripts/                create-admin.js, seed-demo.js
 test/                   draw.test.js (algorithm), mailer.test.js (email layout), delivery.test.js (bulk pace, retries,
-                        resend – fake SMTP server), e2e.test.js (whole journey + privacy assertions)
+                        resend – fake SMTP server), late-draw.test.js (matching left-out people after the draw
+                        without touching existing pairs), e2e.test.js (whole journey + privacy assertions)
 deploy/                 systemd unit, nginx site, backup script (see DEPLOY-EC2.md)
 data/                   (gitignored) santa.db, secret.key, uploads/public, uploads/photos
 ```

@@ -598,6 +598,7 @@ router.get('/draw', (req, res) => {
   res.json({
     draw: privacy.drawSummary(),
     preview: privacy.drawPreview(),
+    late: privacy.lateDrawPreview(),
     config: { mode: s.draw_mode, avoidMutual: s.avoid_mutual_pairs, byLocation: s.draw_by_location, releaseOnDraw: s.release_on_draw, requireComplete: s.require_complete_wishes, drawDate: s.draw_date },
     registrationOpen: Boolean(s.registration_open),
     history: all(`SELECT d.id, d.status, d.mode, d.participant_count, d.released, d.created_at, d.reset_at, d.reset_reason,
@@ -613,6 +614,16 @@ router.post('/draw/run', (req, res) => {
   log(req, 'draw.completed', { drawId: result.drawId, participants: result.participants.length, released: result.released, locations: result.locations || undefined });
   mailer.notifyMany(result.participants, result.released ? 'assignment_available' : 'draw_completed');
   res.json({ ok: true, drawId: result.drawId, participants: result.participants.length, released: result.released });
+});
+
+// After the draw: match the left-out people who have 1 or 2 wishes, only with each other.
+// Existing pairs stay untouched and only the newly matched people are notified.
+router.post('/draw/late', (req, res) => {
+  if (String((req.body && req.body.confirm) || '').trim().toUpperCase() !== 'MATCH') throw httpError(400, 'Type MATCH to confirm.');
+  const result = privacy.runLateDraw();
+  log(req, 'draw.late_matched', { drawId: result.drawId, participants: result.participants.length });
+  const notified = mailer.notifyMany(result.participants, result.released ? 'assignment_available' : 'draw_completed');
+  res.json({ ok: true, participants: result.participants.length, released: result.released, notified });
 });
 
 router.post('/draw/release', (req, res) => {
