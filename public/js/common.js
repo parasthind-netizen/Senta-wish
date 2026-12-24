@@ -92,8 +92,18 @@
       <div class="brandline">${SS.esc(s.event_title)} ${SS.esc(s.title_emoji_left || '')}</div>
       <div class="slogan">“${SS.esc(s.slogan)}”</div>
       <small>${SS.esc(s.footer_text || '')}</small>
+      ${s.terms_text ? `<div class="footer-links"><button type="button" class="footer-link" data-terms>${SS.esc(s.terms_title || 'Terms & Conditions')}</button></div>` : ''}
     </div>`;
   };
+
+  // Terms & Conditions popup – opened from the small footer button on every page
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('[data-terms]')) return;
+    const s = (SS.config && SS.config.settings) || {};
+    SS.modal({ title: s.terms_title || 'Terms & Conditions', wide: true,
+      html: `<div class="terms-text">${SS.nl2br(s.terms_text || '')}</div>
+        <div class="modal-actions"><button class="btn btn-primary btn-sm" data-close>Got it</button></div>` });
+  });
 
   SS.setTitle = (s, page) => { document.title = page ? `${page} · ${s.event_title}` : s.event_title; };
 

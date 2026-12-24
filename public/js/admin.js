@@ -945,6 +945,8 @@
     { key: 'title_emoji_right', label: 'Emoji after title', max: 16 }, { key: 'tagline', label: 'Tagline', wide: true },
     { key: 'welcome_heading', label: 'Welcome heading', wide: true }, { key: 'welcome_message', label: 'Welcome message', type: 'textarea', rows: 5 },
     { key: 'slogan', label: 'Footer slogan', wide: true }, { key: 'footer_text', label: 'Footer small print', wide: true },
+    { key: 'terms_title', label: 'Terms button text', wide: true },
+    { key: 'terms_text', label: 'Terms & Conditions (opens from the small button in the footer; leave empty to hide it)', type: 'textarea', rows: 12, wide: true },
   ];
   const IMAGE_SLOTS = [
     ['logo', 'Company logo', 'Shown in the navigation bar, the admin sidebar and at the top of every email. A transparent PNG works best.'],

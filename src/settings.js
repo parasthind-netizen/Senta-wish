@@ -100,6 +100,8 @@ const DEFAULTS = {
     { icon: '✨', title: 'Unwrap your person', text: 'Open your gift box to discover who you are gifting.' },
     { icon: '🤫', title: 'Keep the secret', text: 'Plan a thoughtful surprise and reveal yourself on exchange day.' },
   ],
+  terms_title: 'Terms & Conditions',
+  terms_text: "By joining Secret Santa you agree to these terms.\n\n1. Keep the secret\nThis is a secret game. Nobody – not HR, not the organisers and not this website – will tell you who your Secret Santa is. Please don't ask colleagues who is gifting you, and don't tell anyone who you are gifting until the gift exchange.\n\n2. Play fair\nEach participant gifts exactly one colleague and receives exactly one gift. The names are drawn at random by the system. Please buy a gift within the budget and bring it to the gift exchange.\n\n3. Be kind\nGifts and wishes should be respectful and suitable for the workplace.\n\n4. Your data\nWe only use your name, official email, department, office location and wishes to run this game. Your wishes and the list of who gifts whom are stored encrypted. HR and admins cannot see them; the only exception is a rare emergency (for example, someone leaves the company), which needs a senior admin's password and reason and is permanently recorded. Your wishes are shown only to the one colleague who is gifting you, after the draw. Your data is not shared outside Techsara Solutions or used for anything else.\n\n5. Changes\nHR may update the dates, the budget or these terms. For any question, please contact the HR team.",
   rules_title: 'Santa’s Rules 🎅',
   rules_intro: 'A few simple rules keep the magic alive for everyone.',
   rules: [
@@ -191,7 +193,7 @@ const SCHEMA = {
   budget_min: { type: 'int', min: 0, max: 10_000_000 }, budget_max: { type: 'int', min: 0, max: 10_000_000 },
   currency_symbol: str(8), budget_note: str(600),
   how_it_works: { type: 'list', fields: { icon: 16, title: 100, text: 400 }, maxItems: 12 },
-  rules_title: str(120), rules_intro: str(600),
+  rules_title: str(120), rules_intro: str(600), terms_title: str(120), terms_text: str(6000),
   rules: { type: 'list', fields: { icon: 16, text: 500 }, maxItems: 30 },
   join_message: str(400), wishes_intro: str(600), wish_saved_message: str(400), waiting_message: str(400),
   locked_message: str(400), reveal_button_text: str(80), reveal_heading: str(160), reveal_mission: str(300),
@@ -216,7 +218,7 @@ const SCHEMA = {
 // Keys safe to send to anyone (landing page, login page, employee app)
 const PUBLIC_KEYS = [
   'company_name', 'company_short', 'event_title', 'title_emoji_left', 'title_emoji_right', 'tagline',
-  'welcome_heading', 'welcome_message', 'slogan', 'footer_text', 'logo', 'hero_image',
+  'welcome_heading', 'welcome_message', 'slogan', 'footer_text', 'terms_title', 'terms_text', 'logo', 'hero_image',
   'countdown_label', 'christmas_date', 'registration_open', 'registration_deadline', 'draw_date',
   'exchange_date', 'exchange_venue', 'timezone_label', 'budget_min', 'budget_max', 'currency_symbol', 'budget_note',
   'how_it_works', 'rules_title', 'rules_intro', 'rules', 'join_message', 'wishes_intro', 'wish_saved_message',
